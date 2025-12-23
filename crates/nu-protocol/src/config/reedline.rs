@@ -6,10 +6,23 @@ use crate::{FromValue, engine::Closure};
 #[derive(Clone, Debug, FromValue, IntoValue, Serialize, Deserialize)]
 pub struct ParsedKeybinding {
     pub name: Option<Value>,
+    /// Key modifiers for the initial keystroke.
     pub modifier: Value,
+    /// Keycode for the initial keystroke.
     pub keycode: Value,
+    /// If non-empty, additional key combinations after the initial keystroke that make
+    /// up a keystroke chord.
+    pub secondary_keys: Option<Vec<ParsedKeyCombination>>,
+    /// The event to be triggered when the keybinding is activated.
     pub event: Value,
     pub mode: Value,
+}
+
+/// Definition of a parsed single key combination from the config object
+#[derive(Clone, Debug, FromValue, IntoValue, Serialize, Deserialize)]
+pub struct ParsedKeyCombination {
+    pub modifier: Value,
+    pub keycode: Value,
 }
 
 /// Definition of a parsed menu from the config object

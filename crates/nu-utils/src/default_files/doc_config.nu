@@ -499,6 +499,18 @@ $env.config.keybindings = []
 #   }
 # ]
 
+# Example: Add <Ctrl+X, Ctrl+E> multi-keystroke (chord) keybinding to open an editor:
+# $env.config.keybindings ++= [
+#   {
+#     name: edit_line
+#     modifier: control
+#     keycode: char_x
+#     mode: emacs
+#     secondary_keys: [{ modifier: control keycode: char_e }]
+#     event: { send: openeditor }
+#   }
+# ]
+
 # -----
 # Menus
 # -----

@@ -12,7 +12,7 @@ use nu_protocol::{
     extract_value,
 };
 use reedline::{
-    ColumnarMenu, DescriptionMenu, DescriptionMode, EditCommand, IdeMenu, Keybindings, ListMenu,
+    ColumnarMenu, DescriptionMenu, DescriptionMode, EditCommand, IdeMenu, Keybindings, KeyCombination, ListMenu,
     MenuBuilder, Reedline, ReedlineEvent, ReedlineMenu, TextObject, TextObjectScope,
     TextObjectType, TraversalDirection, default_emacs_keybindings, default_vi_insert_keybindings,
     default_vi_normal_keybindings,
@@ -802,11 +802,38 @@ fn add_parsed_keybinding(
     keybinding: &ParsedKeybinding,
     config: &Config,
 ) -> Result<(), ShellError> {
-    let Ok(modifier_str) = keybinding.modifier.as_str() else {
+    let mut key_sequence = vec![
+        KeyCombination {
+            modifier: parse_key_modifiers(&keybinding.modifier)?,
+            key_code: parse_key_code(&keybinding.keycode)?,
+        },
+    ];
+
+    // Parse any secondary keys in the sequence.
+    if let Some(secondary_key_combos) = &keybinding.secondary_keys {
+        for parsed_key_combo in secondary_key_combos {
+            key_sequence.push(KeyCombination {
+                modifier: parse_key_modifiers(&parsed_key_combo.modifier)?,
+                key_code: parse_key_code(&parsed_key_combo.keycode)?,
+            });
+        }
+    }
+
+    if let Some(event) = parse_event(&keybinding.event, config)? {
+        keybindings.add_sequence_binding(key_sequence.as_slice(), event);
+    } else {
+        keybindings.remove_sequence_binding(key_sequence.as_slice());
+    }
+
+    Ok(())
+}
+
+fn parse_key_modifiers(modifier_value: &Value) -> Result<KeyModifiers, ShellError> {
+    let Ok(modifier_str) = modifier_value.as_str() else {
         return Err(ShellError::RuntimeTypeMismatch {
             expected: Type::String,
-            actual: keybinding.modifier.get_type(),
-            span: keybinding.modifier.span(),
+            actual: modifier_value.get_type(),
+            span: modifier_value.span(),
         });
     };
 
@@ -825,28 +852,31 @@ fn add_parsed_keybinding(
                         valid: "'control', 'shift', 'alt', 'super', 'hyper', 'meta', or 'none'"
                             .into(),
                         actual: format!("'{part}'"),
-                        span: keybinding.modifier.span(),
+                        span: modifier_value.span(),
                     });
                 }
             }
         }
     }
+    Ok(modifier)
+}
 
-    let Ok(keycode) = keybinding.keycode.as_str() else {
+fn parse_key_code(keycode_value: &Value) -> Result<KeyCode, ShellError> {
+    let Ok(keycode) = keycode_value.as_str() else {
         return Err(ShellError::RuntimeTypeMismatch {
             expected: Type::String,
-            actual: keybinding.keycode.get_type(),
-            span: keybinding.keycode.span(),
+            actual: keycode_value.get_type(),
+            span: keycode_value.span(),
         });
     };
 
     let keycode_lower = keycode.to_ascii_lowercase();
 
-    let keycode = if let Some(rest) = keycode_lower.strip_prefix("char_") {
+    if let Some(rest) = keycode_lower.strip_prefix("char_") {
         let error = |valid: &str, actual: &str| ShellError::InvalidValue {
             valid: valid.into(),
             actual: actual.into(),
-            span: keybinding.keycode.span(),
+            span: keycode_value.span(),
         };
 
         let mut char_iter = rest.chars();
@@ -863,24 +893,24 @@ fn add_parsed_keybinding(
             _ => return Err(error("'char_<char>' or 'char_u<hex code>'", keycode)),
         };
 
-        KeyCode::Char(char)
+        Ok(KeyCode::Char(char))
     } else {
         match keycode_lower.as_str() {
-            "backspace" => KeyCode::Backspace,
-            "enter" => KeyCode::Enter,
-            "space" => KeyCode::Char(' '),
-            "down" => KeyCode::Down,
-            "up" => KeyCode::Up,
-            "left" => KeyCode::Left,
-            "right" => KeyCode::Right,
-            "home" => KeyCode::Home,
-            "end" => KeyCode::End,
-            "pageup" => KeyCode::PageUp,
-            "pagedown" => KeyCode::PageDown,
-            "tab" => KeyCode::Tab,
-            "backtab" => KeyCode::BackTab,
-            "delete" => KeyCode::Delete,
-            "insert" => KeyCode::Insert,
+            "backspace" => Ok(KeyCode::Backspace),
+            "enter" => Ok(KeyCode::Enter),
+            "space" => Ok(KeyCode::Char(' ')),
+            "down" => Ok(KeyCode::Down),
+            "up" => Ok(KeyCode::Up),
+            "left" => Ok(KeyCode::Left),
+            "right" => Ok(KeyCode::Right),
+            "home" => Ok(KeyCode::Home),
+            "end" => Ok(KeyCode::End),
+            "pageup" => Ok(KeyCode::PageUp),
+            "pagedown" => Ok(KeyCode::PageDown),
+            "tab" => Ok(KeyCode::Tab),
+            "backtab" => Ok(KeyCode::BackTab),
+            "delete" => Ok(KeyCode::Delete),
+            "insert" => Ok(KeyCode::Insert),
             c if c.starts_with('f') => c[1..]
                 .parse()
                 .ok()
@@ -889,27 +919,17 @@ fn add_parsed_keybinding(
                 .ok_or(ShellError::InvalidValue {
                     valid: "'f1', 'f2', ..., or 'f35'".into(),
                     actual: format!("'{keycode}'"),
-                    span: keybinding.keycode.span(),
-                })?,
-            "null" => KeyCode::Null,
-            "esc" | "escape" => KeyCode::Esc,
-            _ => {
-                return Err(ShellError::InvalidValue {
-                    valid: "a crossterm KeyCode".into(),
-                    actual: format!("'{keycode}'"),
-                    span: keybinding.keycode.span(),
-                });
-            }
+                    span: keycode_value.span(),
+                }),
+            "null" => Ok(KeyCode::Null),
+            "esc" | "escape" => Ok(KeyCode::Esc),
+            _ => Err(ShellError::InvalidValue {
+                valid: "a crossterm KeyCode".into(),
+                actual: format!("'{keycode}'"),
+                span: keycode_value.span(),
+            }),
         }
-    };
-
-    if let Some(event) = parse_event(&keybinding.event, config)? {
-        keybindings.add_binding(modifier, keycode, event);
-    } else {
-        keybindings.remove_binding(modifier, keycode);
     }
-
-    Ok(())
 }
 
 enum EventType<'config> {
